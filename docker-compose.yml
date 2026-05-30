@@ -1,0 +1,57 @@
+# العمود الفقري للنظام — الطبقة 1 (الجمع) + الطبقة 3 (التخزين)
+# المبدأ: الخدمات تتخاطب بأسماء حاويات Docker (مثل `postgres`) لا `localhost`،
+#         ما يجعل النقل من جهاز التطوير إلى خادم الإنتاج بلا تغيير تقريباً.
+#
+# هذا الملف يشغّل ما وصفته SPEC.md (القسم 7) كـ"عمود فقري": PostgreSQL + N8N فقط.
+# لا تُضف خدمات الطبقات اللاحقة (processing / ollama / metabase) هنا قبل الوصول
+# إليها في خطة التنفيذ — تجنّباً للهندسة المفرطة (القسم 8).
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: osint_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-osint}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-osint_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # سكربتات الإنشاء تُنفَّذ تلقائياً عند أول تشغيل لقاعدة فارغة
+      - ./sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-osint} -d ${POSTGRES_DB:-osint_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: osint_n8n
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # N8N يخزّن بياناته التشغيلية في نفس PostgreSQL (قاعدة واحدة للبداية — القسم 6)
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-osint_db}
+      DB_POSTGRESDB_USER: ${POSTGRES_USER:-osint}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      GENERIC_TIMEZONE: ${N8N_TIMEZONE:-Asia/Baghdad}
+      TZ: ${N8N_TIMEZONE:-Asia/Baghdad}
+      N8N_RUNNERS_ENABLED: "true"
+    ports:
+      - "5678:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      # مجلّد نسخ الـ workflows الاحتياطية متاح للاستيراد اليدوي داخل الحاوية
+      - ./n8n:/backup:ro
+
+volumes:
+  postgres_data:
+  n8n_data:
